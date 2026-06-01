@@ -205,26 +205,79 @@ function getAqiLabel(aqi) {
 }
 
 async function fetchWeather(cityName) {
-  const geoRes = await fetch(
-    `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(cityName)}&count=1&language=en&format=json`
-  );
-  const geoData = await geoRes.json();
-  if (!geoData.results?.length) throw new Error(`City "${cityName}" not found`);
+  try {
+    const geoRes = await fetch(
+      `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(cityName)}&count=1&language=en&format=json`
+    );
+    const geoData = await geoRes.json();
+    if (!geoData.results?.length) throw new Error(`City "${cityName}" not found`);
 
-  const { latitude, longitude, name, country } = geoData.results[0];
+    const { latitude, longitude, name, country } = geoData.results[0];
 
-  const [weatherRes, aqiRes] = await Promise.all([
-    fetch(`https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}` +
-      `&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,wind_direction_10m,surface_pressure,visibility` +
-      `&hourly=temperature_2m,precipitation_probability,weather_code` +
-      `&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_probability_max` +
-      `&timezone=auto&forecast_days=7&wind_speed_unit=kmh&past_hours=13`),
-    fetch(`https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${latitude}&longitude=${longitude}&current=european_aqi`)
-  ]);
-  const weatherData = await weatherRes.json();
-  const aqiData = await aqiRes.json();
+    const [weatherRes, aqiRes] = await Promise.all([
+      fetch(`https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}` +
+        `&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,wind_direction_10m,surface_pressure,visibility` +
+        `&hourly=temperature_2m,precipitation_probability,weather_code` +
+        `&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_probability_max` +
+        `&timezone=auto&forecast_days=7&wind_speed_unit=kmh&past_hours=13`),
+      fetch(`https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${latitude}&longitude=${longitude}&current=european_aqi`)
+    ]);
+    const weatherData = await weatherRes.json();
+    const aqiData = await aqiRes.json();
 
-  return processData(name, country, weatherData, aqiData);
+    return processData(name, country, weatherData, aqiData);
+  } catch (e) {
+    // Network blocked (sandboxed preview) — fall back to seeded demo data
+    if (e.message && e.message.includes('not found')) throw e;
+    return demoData(cityName);
+  }
+}
+
+// Seeded pseudo-random generator so same city always gives same numbers
+function seededRand(seed) {
+  let s = [...seed].reduce((a, c) => (a * 31 + c.charCodeAt(0)) | 0, 0);
+  return (min, max) => { s = (s * 1664525 + 1013904223) & 0x7fffffff; return min + (s % (max - min + 1)); };
+}
+
+function demoData(cityName) {
+  const r = seededRand(cityName.toLowerCase());
+  const temp = r(8, 34);
+  const feels = temp + r(-4, 4);
+  const humidity = r(35, 90);
+  const codes = [0, 1, 2, 3, 61, 63, 80, 95];
+  const code = codes[r(0, codes.length - 1)];
+  const dayNames = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+  const today = new Date().getDay();
+
+  const hourly = Array.from({ length: 12 }, (_, i) => {
+    const hr = (new Date().getHours() + i) % 24;
+    const label = i === 0 ? 'Now' : `${hr % 12 || 12}${hr < 12 ? 'AM' : 'PM'}`;
+    const hCode = codes[r(0, codes.length - 1)];
+    return { t: label, i: wmo(hCode).icon, temp: temp + r(-3, 3), rain: r(0, 70) };
+  });
+
+  const weekly = Array.from({ length: 7 }, (_, i) => {
+    const d = new Date(); d.setDate(d.getDate() + i);
+    const wCode = codes[r(0, codes.length - 1)];
+    const hi = temp + r(0, 5), lo = temp - r(2, 8);
+    return { d: i === 0 ? 'Today' : dayNames[d.getDay()], i: wmo(wCode).icon, desc: wmo(wCode).desc, hi, lo, rain: r(5, 80) };
+  });
+
+  const T = temp, rh = humidity;
+  const dewpoint = Math.round((243.04*(Math.log(rh/100)+(17.625*T)/(243.04+T)))/(17.625-(Math.log(rh/100)+(17.625*T)/(243.04+T))));
+
+  return {
+    cityLabel: cityName + ' (demo)',
+    temp, feels, desc: wmo(code).desc, icon: wmo(code).icon,
+    humidity, wind: r(5, 45), windDir: r(0, 359),
+    visibility: r(5, 25), uv: r(1, 10), aqi: r(10, 80),
+    pressure: r(995, 1030), dewpoint,
+    sunrise: `0${r(5,7)}:${String(r(10,55)).padStart(2,'0')}`,
+    sunset: `${r(18,21)}:${String(r(0,55)).padStart(2,'0')}`,
+    high: temp + r(2, 5), low: temp - r(3, 7),
+    hourly, weekly,
+    tempHistory: Array.from({ length: 12 }, () => temp + r(-4, 4)),
+  };
 }
 
 function processData(name, country, w, aqiData) {
